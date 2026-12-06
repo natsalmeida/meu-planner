@@ -338,6 +338,65 @@ secao('Estornos');
 }
 
 /* ---------------------------------------------------------------- */
+secao('Aprendizado sem palavras genéricas, repasse e ciclo');
+{
+  const P = A.P, d = P.todayISO(), T = () => server.tree.meu_financeiro;
+  // migração: some com cidade/adquirente, fica o estabelecimento — e a remoção sobe para a nuvem
+  Object.assign(P.fin.aprendido, { palmas: 'compras', osasco: 'compras', drogasilteste: 'saude' });
+  P.finSave(); await espera(60);
+  ok(T().aprendido?.palmas === 'compras', 'pré-condição: palavra genérica está na nuvem');
+  P.fin.cfg.migAprendido = 0; P.finSave(); await espera(60);
+  ok(!('palmas' in P.fin.aprendido) && !('osasco' in P.fin.aprendido) && P.fin.aprendido.drogasilteste === 'saude', 'migração remove cidade/adquirente e mantém o estabelecimento');
+  ok(!T().aprendido?.palmas && T().aprendido?.drogasilteste === 'saude', 'remoção chega ao Firebase pelo diff (sem set na raiz)');
+  // palavra genérica vinda de outro aparelho não decide; finAprender não grava cidade
+  P.fin.aprendido.palmas = 'compras';
+  ok(P.finCategorizar(P.finNorm('XQZW KWYB PALMAS')).fonte !== 'aprendido', '"palmas" no aprendido não classifica estabelecimento desconhecido');
+  delete P.fin.aprendido.palmas;
+  P.finAprender('DL UberRides SAO PAULO', 'transporte');
+  ok(P.fin.aprendido.uberrides === 'transporte' && !('sao' in P.fin.aprendido) && !('paulo' in P.fin.aprendido), 'corrigir uma linha aprende o estabelecimento, não a cidade');
+  delete P.fin.aprendido.uberrides; delete P.fin.aprendido.drogasilteste;
+
+  // repasse: semeado pelo nome, sai das saídas e da receita, sobra igual
+  const rid = 'u_repasses_teste';
+  P.fin.catsExtra.push({ id: rid, nome: 'Repasses teste', cor: '#9333ea', kw: [] }); P.finRebuildCats();
+  P.fin.cfg.migRepasse = 0; P.finNormalize();
+  ok(P.fin.cfg.catsRepasse?.includes(rid), 'categoria com "repasse" no nome é semeada como repasse');
+  const M = '2031-03';
+  P.fin.contas.push(
+    { id: 'rS', tipo: 'receita', desc: 'Salário', valor: 1000, comp: M, venc: '2031-03-20', ok: true, modelo: 'mS', cat: '' },
+    { id: 'rE', tipo: 'receita', desc: 'Hora extra', valor: 500, comp: M, venc: '2031-03-05', ok: true, modelo: '', cat: '' },
+    { id: 'rR', tipo: 'despesa', desc: 'Repasse fulana', valor: 200, comp: M, venc: '2031-04-02', ok: true, modelo: 'mR', cat: rid },
+    { id: 'rC', tipo: 'despesa', desc: 'Condomínio', valor: 300, comp: M, venc: '2031-04-05', ok: true, modelo: '', cat: 'moradia' });
+  P.finNormalize();
+  const r = P.finResumoComp(M);
+  ok(r.recBruta === 1500 && r.rec === 1300 && r.rep === 200 && r.saidas === 300, `repasse sai da receita e das saídas (rec ${r.rec}, saídas ${r.saidas})`);
+  ok(r.sobra === 1000, 'sobra é a mesma de antes (1500 − 500)');
+  ok(r.recFixa === 800, 'receita recorrente = fixos − repasse');
+  ok(P.finCiclo(M).ini === '2031-03-20', 'ciclo ancora no salário (fixo), não na hora extra paga antes');
+  A.w.finCatPatrimonio(rid); await espera(30);
+  ok(P.fin.cfg.catsPatrimonio?.includes(rid) && !P.fin.cfg.catsRepasse?.includes(rid), 'marcar patrimônio desmarca repasse');
+  A.w.finCatRepasse(rid); await espera(30);
+  ok(P.fin.cfg.catsRepasse?.includes(rid) && !P.fin.cfg.catsPatrimonio?.includes(rid), 'marcar repasse desmarca patrimônio');
+  A.w.closeModal();
+  P.FIN_AN.fim = M; P.FIN_AN.per = 1; A.w.go('financas'); A.w.finAba('analytics'); await espera(40);
+  ok(/Receita recorrente cobre/.test(A.d.getElementById('view').textContent), 'KPI de cobertura pela receita recorrente aparece');
+
+  // gasto à vista igual a conta fixa paga → aviso; crédito ou valor diferente → nada
+  P.fin.contas.push({ id: 'rM', tipo: 'despesa', desc: 'Mylla', valor: 432.5, comp: d.slice(0, 7), venc: '', okEm: d, ok: true, modelo: 'mM', cat: rid });
+  ok(P.finContaFixaIgual(432.5, d, 'pix')?.id === 'rM', 'Pix igual a conta fixa paga no mesmo dia é sinalizado');
+  ok(!P.finContaFixaIgual(432.5, d, 'credito') && !P.finContaFixaIgual(154, d, 'pix'), 'crédito ou valor diferente não sinaliza');
+  A.w.finNovoManual(); await espera(40);
+  P.FIN_VOZ.p = null; A.w.closeModal();
+  P.finConfirmar({ valor: 432.5, desc: 'Mylla repassa apt', cat: rid, catSug: rid, meio: 'pix', cartao: '', parc: 1, data: d, fala: '', flags: [], origem: 'texto' });
+  ok(/Igual à conta fixa/.test(A.d.getElementById('modalRoot').textContent), 'aviso aparece no "Confere?"');
+  A.w.finVozFechar();
+
+  P.fin.contas = P.fin.contas.filter((c) => !['rS', 'rE', 'rR', 'rC', 'rM'].includes(c.id));
+  A.w.finCatExcluir(rid); await espera(30); A.w.closeModal();
+  P.FIN_AN.fim = null; P.FIN_AN.per = 3; P.FIN_ST.aba = 'mes'; P.finSave(); await espera(40);
+}
+
+/* ---------------------------------------------------------------- */
 secao('Erros de runtime acumulados');
 for (const x of [A, B2]) ok(x.erros.length === 0, `${x.nome}: ${x.erros.length} erro(s) ${x.erros.slice(0, 2).join(' | ')}`);
 
