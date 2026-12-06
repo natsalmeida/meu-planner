@@ -19,6 +19,7 @@ function proximaCor() {
 const nomeDuplicado = (nome, ignorarId) => FIN_CATS.some((c) => c.id !== ignorarId && finNorm(c.nome) === finNorm(nome));
 const parseKw = (t) => [...new Set(String(t || '').split(',').map((x) => finNorm(x).trim()).filter((x) => x.length >= 2))];
 const ehPatrim = (id) => Array.isArray(fin.cfg.catsPatrimonio) && fin.cfg.catsPatrimonio.includes(id);
+const ehRepasse = (id) => Array.isArray(fin.cfg.catsRepasse) && fin.cfg.catsRepasse.includes(id);
 
 /* Cria e devolve o id; null se cancelado ou duplicado. */
 export function finCriarCat(nome, cor, kw) {
@@ -56,19 +57,36 @@ export function finCatSelect(el) {
 export function finCatPatrimonio(id) {
   if (!finCatById(id) || id === 'outros') return;
   const l = new Set(fin.cfg.catsPatrimonio || []);
-  if (l.has(id)) l.delete(id); else l.add(id);
+  if (l.has(id)) l.delete(id); else { l.add(id); tirarDe('catsRepasse', id); }
   if (l.size) fin.cfg.catsPatrimonio = [...l]; else delete fin.cfg.catsPatrimonio;
   finSave(); finCfg(); vFinancas();
   toast(l.has(id) ? 'Conta como patrimônio — sai das saídas e entra na poupança' : 'Voltou a contar como gasto');
 }
 
+function tirarDe(chave, id) {
+  const l = (fin.cfg[chave] || []).filter((x) => x !== id);
+  if (l.length) fin.cfg[chave] = l; else delete fin.cfg[chave];
+}
+/* Repasse: dinheiro que só passa por você. Sai das saídas e da receita no Analytics; a sobra
+   não muda. Exclusivo com patrimônio (marcar um desmarca o outro). A aba Mês não muda. */
+export function finCatRepasse(id) {
+  if (!finCatById(id) || id === 'outros') return;
+  const l = new Set(fin.cfg.catsRepasse || []);
+  if (l.has(id)) l.delete(id); else { l.add(id); tirarDe('catsPatrimonio', id); }
+  if (l.size) fin.cfg.catsRepasse = [...l]; else delete fin.cfg.catsRepasse;
+  finSave(); finCfg(); vFinancas();
+  toast(l.has(id) ? 'Conta como repasse — sai das saídas e da receita' : 'Voltou a contar como gasto');
+}
+
 export function finCatListaHTML() {
   return FIN_CATS.map((c) => {
-    const n = fin.gastos.filter((g) => g.cat === c.id).length, pat = ehPatrim(c.id);
+    const n = fin.gastos.filter((g) => g.cat === c.id).length, pat = ehPatrim(c.id), rp = ehRepasse(c.id);
     return `<div class="fin-cat-row"><span class="tag-dot" style="background:${c.cor}"></span>
-      <span class="t">${h(c.nome)}<small>${n} ${n === 1 ? 'gasto' : 'gastos'}${pat ? ' · patrimônio' : ''}</small></span>
+      <span class="t">${h(c.nome)}<small>${n} ${n === 1 ? 'gasto' : 'gastos'}${pat ? ' · patrimônio' : ''}${rp ? ' · repasse' : ''}</small></span>
       ${c.id === 'outros' ? '' : `<button class="btn sm ${pat ? '' : 'line'}" title="Patrimônio: não conta como gasto em Analytics e entra na taxa de poupança"
-        onclick="finCatPatrimonio('${c.id}')">🏠 ${pat ? 'patrimônio' : 'gasto'}</button>`}
+        onclick="finCatPatrimonio('${c.id}')">🏠 ${pat ? 'patrimônio' : 'gasto'}</button>
+        <button class="btn sm ${rp ? '' : 'line'}" title="Repasse: dinheiro que só passa por você — sai das saídas e da receita no Analytics"
+        onclick="finCatRepasse('${c.id}')">↔ ${rp ? 'repasse' : 'próprio'}</button>`}
       ${ehBase(c.id) ? '<span class="h-sub">padrão</span>'
         : `<button class="btn sm line" onclick="finCatModal('${c.id}')">Editar</button>
           <button class="icon-btn" title="Excluir" onclick="finCatExcluir('${c.id}')">✕</button>`}</div>`;

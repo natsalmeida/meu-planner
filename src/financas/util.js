@@ -70,9 +70,13 @@ export function finFaturasDaComp(M,ps){
   return out;
 }
 /* Ciclo de gasto à vista: do dia em que cai a 1ª receita da competência até a véspera
-   da 1ª receita da competência seguinte. Ancorado no dinheiro entrando, não no calendário. */
+   da 1ª receita da competência seguinte. Ancorado no dinheiro entrando, não no calendário.
+   Âncora = receita RECORRENTE (gerada por um fixo: salário). Receita eventual (hora extra,
+   diária) lançada na competência mas paga em outra data deslocava o ciclo inteiro: em out/2026
+   a HE de 07/10 deixou setembro com 16 dias e outubro com 44. Sem recorrente, usa qualquer uma. */
 export function finCiclo(M){
-  const rec=m=>fin.contas.filter(c=>c.tipo==='receita'&&c.comp===m&&c.venc).map(c=>c.venc).sort()[0];
+  const rec=m=>{ const r=fin.contas.filter(c=>c.tipo==='receita'&&c.comp===m&&c.venc), fx=r.filter(c=>c.modelo);
+    return (fx.length?fx:r).map(c=>c.venc).sort()[0]; };
   const ini=rec(M)||ymDia(M,ymDias(M));
   const prox=rec(ymAdd(M,1));
   let fim=prox?addDaysISO(prox,-1):addDaysISO(ymDia(ymAdd(ini.slice(0,7),1),+ini.slice(8,10)),-1);

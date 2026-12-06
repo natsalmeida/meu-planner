@@ -32,7 +32,7 @@ export const FIN_CATS_BASE=[
   {id:'moradia',nome:'Casa',cor:'#6d6879',kw:['conta de celular','plano de celular','telefone','aluguel','condominio','luz','energia','agua','internet','gas','botijao','limpeza','reforma','moveis','utensilio','utensilios']},
   {id:'lazer',nome:'Lazer',cor:'#db5c88',kw:['cinema','show','bar','cerveja','balada','viagem','hotel','ingresso','jogo','festa','passeio','boteco']},
   {id:'assinaturas',nome:'Assinaturas',cor:'#0e8a9b',kw:['netflix','spotify','youtube','prime video','amazon prime','disney','chatgpt','claude','icloud','google one','assinatura','notion','deezer','globoplay','hbo','apple','openai','anthropic','adobe','canva','microsoft']},
-  {id:'compras',nome:'Compras',cor:'#b3589a',kw:['mercadolivre','mercadolibre','magazine','americanas','casas bahia','renner','riachuelo','centauro','netshoes','kabum','aliexpress','temu','roupa','roupas','sapato','tenis','shopee','amazon','mercado livre','shein','magalu','loja','presente','eletronico','celular','fone','notebook','computador','blusa','calca','vestido']},
+  {id:'compras',nome:'Compras',cor:'#b3589a',kw:['mercadolivre','mercadolibre','magazine','americanas','casas bahia','renner','riachuelo','centauro','netshoes','kabum','aliexpress','temu','mercado pago','roupa','roupas','sapato','tenis','shopee','amazon','mercado livre','shein','magalu','loja','presente','eletronico','celular','fone','notebook','computador','blusa','calca','vestido']},
   {id:'cuidados',nome:'Cuidados pessoais',cor:'#8a6d3b',kw:['salao','cabelo','manicure','unha','unhas','barbeiro','cosmetico','cosmeticos','perfume','maquiagem','depilacao','skincare']},
   {id:'pets',nome:'Pets',cor:'#5f8f3e',kw:['racao','veterinario','petshop','pet shop','areia']},
   {id:'financiamentos',nome:'Financiamentos',cor:'#c2410c',kw:['financiamento','emprestimo','consorcio','terreno','prestacao']},
@@ -47,6 +47,17 @@ export const FIN_CATS=[];
 export const FIN_KW=[];
 export const finCatById=id=>FIN_CATS.find(c=>c.id===id);
 export const finCat=id=>finCatById(id)||finCatById('outros');
+/* Palavras que NÃO identificam o estabelecimento: cidade, UF, sufixo societário e prefixo de
+   adquirente (MP*, IFD*, JIM.COM, EBN*, HTM*, DL*). finAprender gravava as 3 primeiras palavras de
+   cada correção, então "palmas", "sao", "osasco" viravam regra e venciam o dicionário em toda
+   descrição nova — o estabelecimento desconhecido caía calado numa categoria qualquer em vez de
+   "Outros". Fica aqui (dono de `aprendido`) e não em util.js, que já está em ciclo com core. */
+export const FIN_APR_STOP=new Set(['palmas','sao','paulo','osasco','fortaleza','ponte','alta','brasil','brasilia','barueri',
+  'araguaina','mateiros','pindorama','porto','naciona','nacion','nacional','natividade','paraiso','salvador','bahia','luis','luiz',
+  'franca','itapeva','tereza','santa','santana','curitiba','campinas','jandira','sumare','simoes','filho','monte','mor','mogi',
+  'cruz','serra','vila','olimpia','bernardo','stockholm','ltda','eireli','com','jim','jimcom','ifd','ebn','htm','pag','pagam',
+  'pago','mercado','casa','super','comercio','servicos','online','express','extra','central','club','clube','air','rei','seu',
+  'dona','maria','del','ter','case','forte','farm','fit','caixa','pending','infpay','agencia','loja','lojas']);
 export const FIN_CAT_PALETA=['#2563eb','#16a34a','#d97706','#9333ea','#dc2626','#0891b2','#65a30d','#c026d3','#ea580c','#4f46e5','#0d9488','#be123c'];
 export function finRebuildCats(){
   const extra=(fin.catsExtra||[]).filter(c=>!FIN_CATS_BASE.some(b=>b.id===c.id));
@@ -115,6 +126,27 @@ export function finNormalize(){
   if(fin.cfg.catsPatrimonio!==undefined){
     const l=(Array.isArray(fin.cfg.catsPatrimonio)?fin.cfg.catsPatrimonio:Object.values(fin.cfg.catsPatrimonio||{})).filter(id=>finCatById(id));
     if(l.length) fin.cfg.catsPatrimonio=[...new Set(l)]; else delete fin.cfg.catsPatrimonio;
+  }
+  /* Categorias de REPASSE (financas/analytics.js): dinheiro que só passa por você (recebe e
+     entrega a outra pessoa). Saem das saídas E da receita — a sobra não muda, mas taxa de
+     poupança e custo fixo/receita deixam de ser calculados sobre dinheiro que não é seu.
+     Mesma semeadura única do patrimônio; categoria nunca é patrimônio e repasse ao mesmo tempo. */
+  if(!fin.cfg.migRepasse){
+    const seed=FIN_CATS.filter(c=>/repass/.test(finNorm(c.id+' '+c.nome))).map(c=>c.id);
+    if(seed.length) fin.cfg.catsRepasse=[...new Set([...(fin.cfg.catsRepasse||[]),...seed])];
+    fin.cfg.migRepasse=1;
+  }
+  if(fin.cfg.catsRepasse!==undefined){
+    const pat=new Set(fin.cfg.catsPatrimonio||[]);
+    const l=(Array.isArray(fin.cfg.catsRepasse)?fin.cfg.catsRepasse:Object.values(fin.cfg.catsRepasse||{})).filter(id=>finCatById(id)&&!pat.has(id));
+    if(l.length) fin.cfg.catsRepasse=[...new Set(l)]; else delete fin.cfg.catsRepasse;
+  }
+  /* Limpeza única das palavras genéricas já aprendidas (ver FIN_APR_STOP). Marca em cfg:
+     o que você reaprender à mão depois não é apagado de novo — e nem pode, porque
+     finAprender já não grava essas palavras. */
+  if(!fin.cfg.migAprendido){
+    Object.keys(fin.aprendido).forEach(w=>{ if(FIN_APR_STOP.has(w)) delete fin.aprendido[w]; });
+    fin.cfg.migAprendido=1;
   }
   fin.contas.forEach(c=>{ if(!c.id)c.id=uid(); c.valor=r2(c.valor); c.ok=!!c.ok;
     if(!FIN_TIPOS[c.tipo])c.tipo='despesa'; if(typeof c.venc!=='string')c.venc='';

@@ -5,8 +5,8 @@ import { closeModal, h, modal, toast } from '../ui/base.js';
 import { current } from '../ui/router.js';
 import { addDaysISO } from '../views/analytics/graficos.js';
 import { finCatOptions } from './categorias.js';
-import { FIN_KW, FIN_MEIOS, fin, finCat, finCatById, finSave } from './core.js';
-import { brl, escRe, finFaturaDaCompra, finNorm, finVal, parseBRL, r2, ymAdd, ymDia } from './util.js';
+import { FIN_APR_STOP, FIN_KW, FIN_MEIOS, fin, finCat, finCatById, finSave } from './core.js';
+import { brl, ddmm, escRe, finFaturaDaCompra, finNorm, finVal, parseBRL, r2, ymAdd, ymDia } from './util.js';
 import { vFinancas } from './view.js';
 
 /* ---------------- parser de fala (pt-BR, local, sem API) ---------------- */
@@ -95,7 +95,8 @@ export function finCategorizar(descNorm,parcial){
   const hist=finSugerirHist(descNorm,parcial);
   if(hist&&hist.exato) return {cat:hist.cat,fonte:'historico'};
   const words=descNorm.split(/\s+/).map(w=>w.replace(/[^a-z0-9]/g,'')).filter(Boolean);
-  for(const w of words) if(fin.aprendido[w]&&finCatById(fin.aprendido[w])) return {cat:fin.aprendido[w],fonte:'aprendido'};
+  // palavra genérica (cidade, adquirente) não decide, mesmo se ainda estiver no aprendido de outro aparelho
+  for(const w of words) if(!FIN_APR_STOP.has(w)&&fin.aprendido[w]&&finCatById(fin.aprendido[w])) return {cat:fin.aprendido[w],fonte:'aprendido'};
   if(hist) return {cat:hist.cat,fonte:'historico'};
   const pad=' '+words.join(' ')+' ';
   for(const [k,c] of FIN_KW) if(pad.includes(' '+k+' ')) return {cat:c,fonte:'dicionario'};
@@ -103,7 +104,7 @@ export function finCategorizar(descNorm,parcial){
 }
 export function finAprender(desc,cat){
   finNorm(desc).split(/\s+/).map(w=>w.replace(/[^a-z0-9]/g,''))
-    .filter(w=>w.length>=3&&!FIN_STOP.has(w)&&!FIN_VERBOS.has(w)&&!/^\d+$/.test(w))
+    .filter(w=>w.length>=3&&!FIN_STOP.has(w)&&!FIN_VERBOS.has(w)&&!FIN_APR_STOP.has(w)&&!/^\d+$/.test(w))
     .slice(0,3).forEach(w=>{fin.aprendido[w]=cat;});
 }
 export function finParse(raw,origem){
@@ -280,11 +281,22 @@ function finLigarSugestao(){
   },200); });
 }
 
+/* Gasto à vista com o MESMO valor de uma conta fixa (gerada por um fixo) a até 5 dias do
+   pagamento/vencimento dela: quase sempre é a própria conta lançada de novo como Pix
+   (caso real: repasse da Mylla, conta paga + Pix no mesmo dia). Só contas de fixo, de propósito:
+   gastos iguais em dias próximos (açougue, banho do pet) são comuns e legítimos. */
+export function finContaFixaIgual(valor,data,meio){
+  if(!(valor>0)||!data||meio==='credito') return null;
+  const t=new Date(data+'T12:00');
+  return fin.contas.find(c=>c.tipo==='despesa'&&c.modelo&&Math.abs(c.valor-valor)<0.005&&(c.okEm||c.venc)
+    &&Math.abs((new Date((c.okEm||c.venc)+'T12:00')-t)/864e5)<=5)||null;
+}
 export function finConfirmar(p,editId){
   FIN_VOZ.p=p; FIN_VOZ.editId=editId||null;
   const cartaoSel=p.cartao||fin.cfg.cartaoPadrao||(fin.cartoes[0]||{}).id||'';
   FIN_VOZ.fat0=cartaoSel?(p.fatIni||finFaturaDaCompra(cartaoSel,p.data)):'';
   const dup=!editId&&p.valor&&fin.gastos.find(g=>g.data===p.data&&g.valor===p.valor&&finNorm(g.desc)===finNorm(p.desc));
+  const fixa=!editId&&!dup&&finContaFixaIgual(p.valor,p.data,p.meio);
   const titulo=editId?'Editar gasto':p.origem==='manual'?'Novo gasto':'Confere?';
   modal(`<h3>${titulo}</h3>
     ${p.fala&&!editId?`<div class="fin-heard">Ouvi: “${h(p.fala)}”</div>`:''}
@@ -292,6 +304,7 @@ export function finConfirmar(p,editId){
     ${(p.flags||[]).map(f=>`<div class="fin-flag">⚠ ${h(f)}</div>`).join('')}
     ${p.parcIni>1?`<div class="fin-flag" style="background:var(--blue-soft);color:var(--blue)">Importada da fatura a partir da parcela ${p.parcIni}/${p.parc} — as anteriores foram pagas antes do app. O valor é o total da compra.</div>`:''}
     ${dup?`<div class="fin-flag">⚠ Já existe “${h(dup.desc)}” de ${brl(dup.valor)} nesta data — confira se não é duplicado.</div>`:''}
+    ${fixa?`<div class="fin-flag">⚠ Igual à conta fixa “${h(fixa.desc)}” (${brl(fixa.valor)}, ${fixa.ok?'paga':'vence'} ${ddmm(fixa.okEm||fixa.venc)}). Se é ela, marque a conta como paga em vez de lançar outro gasto — senão conta duas vezes.</div>`:''}
     <div class="grid2">
       <div class="field"><label>Valor (R$)</label><input id="fgV" inputmode="decimal" value="${p.valor?p.valor.toFixed(2).replace('.',','):''}"></div>
       <div class="field"><label>Data da compra</label><input type="date" id="fgDt" value="${p.data}"></div>

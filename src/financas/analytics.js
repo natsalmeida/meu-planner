@@ -13,10 +13,13 @@ import { FIN_ST, finEfComp, vFinancas } from './view.js';
    Por isso os gráficos somam exatamente o total que a aba Mês mostra.
    Categorias marcadas como PATRIMÔNIO (terreno, imóvel…) saem das saídas: o dinheiro
    virou ativo. Entram na taxa de poupança junto com os aportes.
+   Categorias de REPASSE saem das saídas E da receita (dinheiro que só passa por você):
+   a sobra é a mesma, mas os percentuais deixam de ser inflados por dinheiro de terceiros.
    ====================================================================== */
 export const FIN_CAT_CARTAO={id:'_cartao',nome:'Cartão (não detalhado)',cor:'#b9b3c6'};
 export const finCatInfo=id=>id==='_cartao'?FIN_CAT_CARTAO:finCat(id);
 export const finEhPatrimonio=cat=>Array.isArray(fin.cfg.catsPatrimonio)&&fin.cfg.catsPatrimonio.includes(cat);
+export const finEhRepasse=cat=>Array.isArray(fin.cfg.catsRepasse)&&fin.cfg.catsRepasse.includes(cat);
 export function finSaidasComp(M,ps){
   ps=ps||finTodasParcelas(); const out=[];
   fin.contas.filter(c=>c.tipo==='despesa'&&finEfComp(c)===M).forEach(c=>{
@@ -32,11 +35,15 @@ export function finSaidasComp(M,ps){
 }
 export function finResumoComp(M,ps){
   const tudo=finSaidasComp(M,ps), soma=a=>r2(a.reduce((s,x)=>s+x.valor,0));
-  const sai=tudo.filter(x=>!finEhPatrimonio(x.cat)), patrim=soma(tudo.filter(x=>finEhPatrimonio(x.cat)));
-  const rec=soma(fin.contas.filter(c=>c.tipo==='receita'&&c.comp===M));
+  const sai=tudo.filter(x=>!finEhPatrimonio(x.cat)&&!finEhRepasse(x.cat)), patrim=soma(tudo.filter(x=>finEhPatrimonio(x.cat)));
+  const rep=soma(tudo.filter(x=>finEhRepasse(x.cat)));
+  const recs=fin.contas.filter(c=>c.tipo==='receita'&&c.comp===M), recBruta=soma(recs), rec=r2(recBruta-rep);
+  /* recorrente = gerada por um fixo (salário, aluguel recebido). O repasse sai dela: na prática
+     ele é parte de uma receita recorrente que não é sua (cota do aluguel de outra pessoa). */
+  const recFixa=r2(Math.max(0,soma(recs.filter(c=>c.modelo))-rep));
   const apo=soma(fin.contas.filter(c=>c.tipo==='aporte'&&finEfComp(c)===M));
   const saidas=soma(sai);
-  return {M,sai,rec,apo,patrim,saidas,sobra:r2(rec-saidas-apo-patrim),fixos:soma(sai.filter(x=>x.fixo))};
+  return {M,sai,rec,recBruta,recFixa,rep,apo,patrim,saidas,sobra:r2(rec-saidas-apo-patrim),fixos:soma(sai.filter(x=>x.fixo))};
 }
 
 /* ---- Início do histórico ----
@@ -71,6 +78,7 @@ export function finVAnalytics(){
   const primeiro=serie.findIndex(r=>r.rec||r.saidas||r.apo||r.patrim); const evo=primeiro<0?[]:serie.slice(primeiro);
   const tot=(arr,k)=>r2(arr.reduce((s,r)=>s+r[k],0));
   const rec=tot(R,'rec'), sai=tot(R,'saidas'), apo=tot(R,'apo'), patrim=tot(R,'patrim'), fixos=tot(R,'fixos'), saiAnt=tot(RA,'saidas');
+  const recFixa=tot(R,'recFixa'), repT=tot(R,'rep'), cobre=sai>0?Math.round(recFixa/sai*100):null;
   if(!rec&&!sai&&!apo&&!patrim) return finAnNav(meses)+`<div class="card"><div class="empty">Sem dados neste período.<br>Importe a planilha ou registre gastos para ver os gráficos.</div></div>`;
   // histórico: comparação só vale se o período anterior inteiro já tinha todas as fontes
   const hIni=finHistIni(ps), antOk=!!hIni&&ant[0]>=hIni, atualIncompleto=!!hIni&&meses[0]<hIni;
@@ -104,11 +112,13 @@ export function finVAnalytics(){
     }
   }
   const nomesPat=(fin.cfg.catsPatrimonio||[]).map(id=>finCatById(id)).filter(Boolean).map(c=>c.nome);
+  const nomesRep=(fin.cfg.catsRepasse||[]).map(id=>finCatById(id)).filter(Boolean).map(c=>c.nome);
   return finAnNav(meses)+`
     ${atualIncompleto?`<div class="fin-flag" style="margin-bottom:14px">⚠ ${ymLabel(meses[0])}${meses.filter(m=>m<hIni).length>1?' a '+ymLabel(meses.filter(m=>m<hIni).pop()):''} ainda não tinha${meses.filter(m=>m<hIni).length>1?'m':''} todas as fontes lançadas (o histórico completo começa em ${ymLabel(hIni)}) — os totais deste período estão subestimados.</div>`:''}
     <div class="fin-kpis">
       <div class="fin-kpi"><span>Saídas no período</span><b>${brl(sai)}</b><small>${dSai==null?(antOk?'sem período anterior para comparar':semHist):`${dSai>0?'▲':'▼'} ${Math.abs(dSai)}% vs ${N===1?'mês':N+' meses'} anterior${N===1?'':'es'}`}${patrim?` · sem ${brl(patrim)} de patrimônio`:''}</small></div>
-      <div class="fin-kpi"><span>Taxa de poupança</span><b class="${poup>=20?'pos':poup<10?'neg':''}">${poup}%</b><small>${brl(apo)} guardados${patrim?` + ${brl(patrim)} em patrimônio`:''} de ${brl(rec)} recebidos</small></div>
+      <div class="fin-kpi"><span>Taxa de poupança</span><b class="${poup>=20?'pos':poup<10?'neg':''}">${poup}%</b><small>${brl(apo)} guardados${patrim?` + ${brl(patrim)} em patrimônio`:''} de ${brl(rec)} recebidos${repT?` (já sem ${brl(repT)} de repasses)`:''}</small></div>
+      ${cobre==null?'':`<div class="fin-kpi"><span>Receita recorrente cobre</span><b class="${cobre<100?'neg':'pos'}">${cobre}% das saídas</b><small>${brl(recFixa)} de salários e fixos para ${brl(sai)} gastos${cobre<100?` · ${brl(r2(sai-recFixa))} vieram de receita eventual (diárias, horas extras…) ou da reserva`:''}</small></div>`}
       <div class="fin-kpi"><span>Custo fixo / receita</span><b class="${fixoPct>50?'neg':''}">${fixoPct}%</b><small>${brl(fixos)} em contas fixas${patrim?' (sem patrimônio)':''}${fixoPct>50?' · acima de 50% deixa pouca margem':''}</small></div>
       <div class="fin-kpi"><span>Parcelas futuras no cartão</span><b>${brl(futTot)}</b><small>${futTot?`até ${ymLabel(futUlt)}${recMedia?` · ${Math.round(futTot/recMedia*100)}% de uma receita média`:''}`:'nenhuma compra parcelada à frente'}</small></div>
       ${ritmo}
@@ -122,7 +132,7 @@ export function finVAnalytics(){
     <div class="row">
       <div class="card" style="flex:1;min-width:300px">
         <div class="fin-card-h"><div><h3>Para onde foi o dinheiro</h3>
-          <div class="h-sub">${ymLabel(meses[0])}${N>1?' → '+ymLabel(fim):''} · ${antOk?'variação vs período anterior':semHist}${variavel?' · <b>só gasto variável</b> (sem contas fixas)':''}${nomesPat.length?` · sem ${h(nomesPat.join(', '))} (conta como patrimônio, não como gasto)`:''}</div></div>
+          <div class="h-sub">${ymLabel(meses[0])}${N>1?' → '+ymLabel(fim):''} · ${antOk?'variação vs período anterior':semHist}${variavel?' · <b>só gasto variável</b> (sem contas fixas)':''}${nomesPat.length?` · sem ${h(nomesPat.join(', '))} (conta como patrimônio, não como gasto)`:''}${nomesRep.length?` · sem ${h(nomesRep.join(', '))} (repasse: não é gasto nem receita sua)`:''}</div></div>
           <div class="cal-switch">${[['tudo','Tudo'],['variavel','Só variável']].map(([k,l])=>`<button class="${FIN_AN.modo===k?'on':''}" onclick="finAnModo('${k}')">${l}</button>`).join('')}</div></div>
         ${finChartDonut(catList,saiC)}
         <div class="fin-leg">${catList.map(([k,v])=>{const c=finCatInfo(k), a=catsA[k]||0, d=antOk&&a>0?Math.round((v-a)/a*100):null;
